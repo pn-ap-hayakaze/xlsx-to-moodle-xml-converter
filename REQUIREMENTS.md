@@ -3,7 +3,7 @@
 ## 1. Overview
 
 ### 1.1 Purpose
-Excel file or Google Spreadsheet to Moodle XML converter for internal operations staff.
+Excel file to Moodle XML converter for internal operations staff.
 
 This tool converts quiz-question data managed in a fixed template into Moodle question bank XML.
 
@@ -23,7 +23,7 @@ This tool converts quiz-question data managed in a fixed template into Moodle qu
 ## 2. Scope
 
 ### 2.1 MVP Scope
-- Input: Google Spreadsheet
+- Input: local `.xlsx` file
 - Output: Moodle question bank XML
 - Question type: multiple choice
 - Answer type: single correct answer only
@@ -31,7 +31,7 @@ This tool converts quiz-question data managed in a fixed template into Moodle qu
 - Text format: plain text only
 
 ### 2.2 Future Scope
-- Excel file input
+- Google Spreadsheet input
 - Docker-based execution completion
 - Additional Moodle question types
 - Moodle site auto-upload
@@ -39,7 +39,7 @@ This tool converts quiz-question data managed in a fixed template into Moodle qu
 ## 3. Input Requirements
 
 ### 3.1 Supported Input for MVP
-- A Google Spreadsheet URL that is viewable by anyone with the link
+- A local `.xlsx` file path
 
 ### 3.2 Data Unit
 - One sheet represents one question list
@@ -51,7 +51,7 @@ The tool receives input through CLI arguments.
 Example:
 
 ```bash
-node dist/index.js --input "https://docs.google.com/spreadsheets/d/..." --output-dir "./out"
+node dist/index.js --input "./input.xlsx" --output-dir "./out"
 ```
 
 Detailed CLI option names may be finalized during design and implementation.
@@ -65,14 +65,13 @@ The spreadsheet must use the following fixed template.
 | --- | --- | --- |
 | `category` | Yes | Top-level Moodle category |
 | `subcategory` | No | Child category under `category` |
-| `question_name` | Yes | Question name shown in Moodle |
 | `question_text` | Yes | Question text |
 | `choice_1` | Yes | Choice 1 |
 | `choice_2` | Yes | Choice 2 |
 | `choice_3` | Yes | Choice 3 |
 | `choice_4` | Yes | Choice 4 |
 | `correct_choice` | Yes | Correct answer marker |
-| `explanation` | No | Feedback / explanation text |
+| `explanation` | No | Feedback / explanation text. In-cell line breaks are converted to `<br />` |
 
 ### 4.2 Correct Answer Format
 `correct_choice` must be one of the following values:
@@ -100,7 +99,9 @@ The spreadsheet must use the following fixed template.
 - Single correct answer only
 - Fixed 4 choices per question
 - Default mark is fixed at `1.0`
+- Question name is auto-generated from the row number
 - Plain text only
+- In-cell line breaks in `explanation` are converted to `<br />` on output
 - No image support
 - No mathematical expression support
 - No HTML formatting support
@@ -118,7 +119,6 @@ For each row:
 If any of the following fields is empty, the row is skipped:
 
 - `category`
-- `question_name`
 - `question_text`
 - `choice_1`
 - `choice_2`
@@ -145,10 +145,7 @@ The tool generates the following files:
 - Warning CSV filename: `{input-file-name}_warnings.csv`
 - Warning JSON filename: `{input-file-name}_warnings.json`
 
-`input-file-name` means:
-
-- for local file input in the future: the local filename
-- for Google Spreadsheet input in MVP: the spreadsheet name
+`input-file-name` means the local filename without its directory path.
 
 ### 7.3 Warning Report Content
 The warning report should contain at least:
@@ -184,8 +181,8 @@ The following are handled as warning-based recoverable errors where possible:
 ### 9.2 Fatal Errors
 The process should fail as a whole when:
 
-- the input source cannot be fetched
-- the spreadsheet structure cannot be read
+- the input file cannot be opened
+- the workbook or worksheet structure cannot be read
 - the output files cannot be written
 
 ## 10. Non-Functional Requirements
@@ -214,13 +211,13 @@ The process should fail as a whole when:
 The following items are intentionally left to the design/implementation phase:
 
 - exact CLI option schema
-- exact method for fetching public Google Spreadsheet data
+- exact library usage details for `.xlsx` parsing
 - XML formatting details per Moodle import expectations
 - warning report column schema
 
 ## 12. Out of Scope for MVP
 
-- Excel input support
+- Google Spreadsheet input support
 - multi-answer multiple choice
 - variable number of choices
 - HTML content support

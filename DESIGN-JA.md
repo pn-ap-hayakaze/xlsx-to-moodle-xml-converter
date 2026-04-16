@@ -2,13 +2,13 @@
 
 ## 1. 目的
 
-本ドキュメントは、ExcelファイルまたはGoogleスプレッドシートをMoodle XMLへ変換するツールのMVP実装に向けた設計方針を定義する。
+本ドキュメントは、ExcelファイルをMoodle XMLへ変換するツールのMVP実装に向けた設計方針を定義する。
 
 MVPでは次に注力する。
 
 - Linux上でのローカルCLI実行
 - TypeScript実装
-- Googleスプレッドシート入力の先行対応
+- ローカル `.xlsx` 入力の先行対応
 - Moodle問題バンクXMLの出力
 
 ## 2. 設計目標
@@ -22,7 +22,7 @@ MVPでは次に注力する。
 ## 3. MVPのシステム境界
 
 ### 3.1 MVPで対応する範囲
-- 「リンクを知っている人が閲覧可能」なGoogleスプレッドシート入力
+- ローカル `.xlsx` ファイル入力
 - 1回の実行で1シートのみ処理
 - 1行を1問として処理
 - 多肢選択問題の生成
@@ -30,7 +30,7 @@ MVPでは次に注力する。
 - warningのCSV/JSON出力
 
 ### 3.2 MVPで対応しない範囲
-- Excel入力
+- Googleスプレッドシート入力
 - 1回の実行での複数シート処理
 - 複数正答
 - HTMLリッチコンテンツ
@@ -46,7 +46,7 @@ MVPでは次に注力する。
 
 ```bash
 node dist/index.js \
-  --input "https://docs.google.com/spreadsheets/d/<spreadsheet-id>/edit#gid=<gid>" \
+  --input "./input.xlsx" \
   --output-dir "./out"
 ```
 
@@ -66,63 +66,54 @@ node dist/index.js \
 ### 5.1 入力種別
 長期的には次の2種類の入力に対応する。
 
-- GoogleスプレッドシートURL
 - ローカルExcelファイルパス
+- GoogleスプレッドシートURL
 
-MVPではGoogleスプレッドシートURLのみ実装する。
+MVPではローカル `.xlsx` ファイル入力のみ実装する。
 
-### 5.2 Googleスプレッドシート入力方針
-入力URLは、認証なしで閲覧可能なスプレッドシートを対象とする。
+### 5.2 ローカル `.xlsx` 入力方針
+入力は、読み取り可能なローカル `.xlsx` ファイルパスを対象とする。
 
-実装では、次のような一般的なGoogle Sheets URL形式を受け付ける。
+実装では次を満たす。
 
-- `https://docs.google.com/spreadsheets/d/<spreadsheet-id>/edit#gid=<gid>`
-- `https://docs.google.com/spreadsheets/d/<spreadsheet-id>/edit`
+- 拡張子 `.xlsx` を確認する
+- ファイルが存在しない、または開けない場合は明確に失敗する
+- 出力のベース名はローカルファイル名から決定する
 
 ### 5.3 1シート処理ルール
 1回の実行で処理するのは1シートのみとする。
 
-入力URLに `gid` が含まれている場合は、そのシートを処理する。
+`--sheet-name` が指定された場合は、そのシートを処理する。
 
-入力URLに `gid` が含まれていない場合は、先頭シートを処理対象とする。
+`--sheet-name` が指定されていない場合は、先頭シートを処理対象とする。
 
-## 6. Googleスプレッドシート取得設計
+## 6. ローカル `.xlsx` 読み込み設計
 
-### 6.1 取得戦略
-MVPでは認証付きGoogle APIではなく、Google Sheetsのエクスポートエンドポイントを利用する。
+### 6.1 読み込み戦略
+MVPでは `.xlsx` 解析ライブラリを用いてローカルワークブックを読む。
 
 推奨手順:
 
-1. 入力URLからスプレッドシートIDを抽出する
-2. `gid` があれば抽出する
-3. CSVエクスポートURLを組み立てる
-4. HTTPSでCSVテキストを取得する
-5. CSV行をレコードへ変換する
+1. 入力ファイルパスからワークブックを開く
+2. `--sheet-name` または先頭シートで対象ワークシートを決定する
+3. ワークシート行をヘッダー付きレコードとして読み出す
+4. 行データを内部レコードへ変換する
+5. バリデーションと変換を行う
 
-想定URL形式:
+推奨の読み取りイメージ:
 
 ```text
-https://docs.google.com/spreadsheets/d/<spreadsheet-id>/export?format=csv&gid=<gid>
+Workbook -> selected worksheet -> header keyed row objects
 ```
 
-`gid` が取得できない場合は、先頭シートのエクスポート動作を利用してもよい。
+### 6.2 ローカルワークブック読込を採用する理由
+- 変更後の入力要件に直接合致する
+- MVPでネットワークや認証が不要
+- ダウンロード済みファイルを扱う社内運用と相性がよい
+- 出力ファイル名をローカルファイル名に自然に合わせられる
 
-### 6.2 CSV取得を採用する理由
-- OAuth設定が不要
-- 決定済みの公開リンク運用と相性がよい
-- MVPではSheets APIのJSONより実装が簡単
-- 固定テンプレート要件と相性がよい
-
-### 6.3 スプレッドシート名の解決
-出力ファイル名にはスプレッドシート名を使う。
-
-推奨解決順:
-
-1. 認証不要で取得可能なHTMLページまたはメタデータ相当からタイトルを解決する
-2. 取得できない場合はスプレッドシートIDへフォールバックする
-3. ファイル名として安全な文字列へ正規化する
-
-このフォールバックは実装上の安全策であり、製品仕様としてはスプレッドシート名ベースの出力を目指す。
+### 6.3 ワークブック名の解決
+出力ファイル名には、拡張子を除いたローカルファイル名を使う。
 
 ## 7. スプレッドシートテンプレート設計
 
@@ -131,7 +122,6 @@ https://docs.google.com/spreadsheets/d/<spreadsheet-id>/export?format=csv&gid=<g
 
 - `category`
 - `subcategory`
-- `question_name`
 - `question_text`
 - `choice_1`
 - `choice_2`
@@ -150,7 +140,6 @@ https://docs.google.com/spreadsheets/d/<spreadsheet-id>/export?format=csv&gid=<g
 各行において次は必須とする。
 
 - `category`
-- `question_name`
 - `question_text`
 - `choice_1`
 - `choice_2`
@@ -162,10 +151,12 @@ https://docs.google.com/spreadsheets/d/<spreadsheet-id>/export?format=csv&gid=<g
 - `subcategory`
 - `explanation`
 
+`explanation` のセル内改行は、出力時に `<br />` として保持する。
+
 ## 8. 内部データモデル
 
 ### 8.1 生行モデル
-CSVパーサは、入力ヘッダーに近い形の生行データを出力する。
+ワークシート読み取り処理は、入力ヘッダーに近い形の生行データを出力する。
 
 例:
 
@@ -199,6 +190,8 @@ type QuestionRow = {
   explanation?: string;
 };
 ```
+
+`question_name` がない場合、`questionName` は行番号から自動生成する。
 
 ### 8.3 Warningモデル
 
@@ -293,16 +286,21 @@ Moodleカテゴリパスは次から組み立てる。
 
 対応:
 
-- `question_name` -> 問題名
+- 行番号ベースの自動生成名 -> 問題名
 - `question_text` -> 問題文
 - `choice_1..choice_4` -> 各解答ノード
 - `correct_choice` -> 1件のみ `100%`
 - その他の選択肢 -> `0%`
 - `explanation` -> 一般フィードバック相当
+- `explanation` 内改行 -> `<br />`
 - 配点 -> `1.0`
 
 ### 11.4 テキスト形式
 すべてのテキスト項目はプレーンテキストとして出力する。
+
+例外:
+
+- `explanation` から生成する `generalfeedback` は、セル内改行を `<br />` で表現するため HTML として出力する
 
 XMLエスケープ対象:
 
@@ -396,10 +394,10 @@ MVPでは、運用負荷を減らすため自動作成を推奨する。
 
 ### 14.2 推奨する任意引数
 
-- `--sheet-gid <gid>`
+- `--sheet-name <worksheet-name>`
 - `--log-level <info|warn|debug>`
 
-`--sheet-gid` は、入力URLに `gid` が含まれない場合の手動上書き用とする。
+`--sheet-name` は、ワークブックに複数シートがある場合の明示指定用とする。
 
 ### 14.3 終了コード
 推奨動作:
@@ -417,12 +415,10 @@ src/
     parseArgs.ts
   input/
     detectInputType.ts
-    googleSheets/
-      parseGoogleSheetsUrl.ts
-      fetchSheetCsv.ts
-      resolveSpreadsheetName.ts
+    localXlsx/
+      readWorkbook.ts
+      readWorksheetRows.ts
   parse/
-    parseCsv.ts
     mapRows.ts
   validate/
     validateRow.ts
@@ -459,9 +455,9 @@ src/
 これらはwarningとして扱い、処理全体は止めない。
 
 ### 16.2 致命的エラー
-- 入力URL形式が不正
-- スプレッドシート取得失敗
-- シート解釈不能なCSV解析失敗
+- 入力ファイルパスが不正
+- ワークブック読込失敗
+- シート解釈不能なワークシート解析失敗
 - 出力書き込み失敗
 
 これらは実行を停止し、非0終了コードを返す。
@@ -469,7 +465,7 @@ src/
 ## 17. テスト設計
 
 ### 17.1 単体テスト対象
-- Google Sheets URL解析
+- ローカル `.xlsx` パス処理
 - カテゴリパス構築
 - `correct_choice` のマッピング
 - 必須項目バリデーション
@@ -477,7 +473,7 @@ src/
 - 出力ファイル名生成
 
 ### 17.2 結合テスト対象
-- サンプルデータからの正常変換
+- サンプル `.xlsx` 相当データからの正常変換
 - 不正行を含むwarning出力
 - XML構造のスナップショット検証
 
@@ -491,8 +487,8 @@ src/
 
 ## 18. 将来拡張の設計メモ
 
-### 18.1 Excel対応
-ローカル `.xlsx` 入力用アダプタを追加し、バリデーション層とXML生成層は流用する。
+### 18.1 Googleスプレッドシート対応
+Googleスプレッドシート入力用アダプタを追加し、バリデーション層とXML生成層は流用する。
 
 ### 18.2 Docker対応
 ローカルCLIの挙動が安定した後に、CLI実行環境をDockerで包む。
@@ -504,7 +500,6 @@ src/
 
 次は、実装時に選定するまで意図的に未確定とする。
 
-- CSV解析ライブラリとXML生成ライブラリの具体選定
-- 認証なしでスプレッドシート名を取得する厳密手法
+- XML生成ライブラリの具体選定
 - 出力先ディレクトリ自動作成の最終仕様
 - `explanation` やフィードバック系XMLノードの最終構成

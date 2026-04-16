@@ -1,0 +1,14 @@
+{
+  "name": "xlsx-to-moodle-xml-converter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Convert local .xlsx quiz data into Moodle XML.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "test": "npm run build -- --pretty false && node dist/test/run.js"
+  },
+  "dependencies": {
+    "xlsx": "^0.18.5"
+  }
+}

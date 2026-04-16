@@ -2,13 +2,13 @@
 
 ## 1. Purpose
 
-This document defines the implementation-oriented design for the MVP of the Excel file or Google Spreadsheet to Moodle XML converter.
+This document defines the implementation-oriented design for the MVP of the Excel file to Moodle XML converter.
 
 The MVP focuses on:
 
 - local CLI execution on Linux
 - TypeScript implementation
-- Google Spreadsheet input first
+- local `.xlsx` input first
 - Moodle question bank XML output
 
 ## 2. Design Goals
@@ -22,7 +22,7 @@ The MVP focuses on:
 ## 3. MVP System Boundary
 
 ### 3.1 Supported in MVP
-- Public Google Spreadsheet input with "anyone with the link can view"
+- Local `.xlsx` file input
 - One sheet processed per execution
 - One row mapped to one question
 - Multiple-choice question generation
@@ -30,7 +30,7 @@ The MVP focuses on:
 - Warning CSV and JSON output
 
 ### 3.2 Not Supported in MVP
-- Excel input
+- Google Spreadsheet input
 - Multiple sheet processing in one run
 - Multiple correct answers
 - HTML-rich content
@@ -46,7 +46,7 @@ Example target usage:
 
 ```bash
 node dist/index.js \
-  --input "https://docs.google.com/spreadsheets/d/<spreadsheet-id>/edit#gid=<gid>" \
+  --input "./input.xlsx" \
   --output-dir "./out"
 ```
 
@@ -66,63 +66,54 @@ The runtime flow is:
 ### 5.1 Input Types
 The long-term design supports two input types:
 
-- Google Spreadsheet URL
 - local Excel file path
+- Google Spreadsheet URL
 
-The MVP implements only Google Spreadsheet URL input.
+The MVP implements only local `.xlsx` file input.
 
-### 5.2 Google Spreadsheet Input Policy
-The input URL must reference a spreadsheet that is viewable without authentication for a user who has the link.
+### 5.2 Local `.xlsx` Input Policy
+The input must be a readable local `.xlsx` file path.
 
-The implementation should accept URLs in standard Google Sheets formats such as:
+The implementation should:
 
-- `https://docs.google.com/spreadsheets/d/<spreadsheet-id>/edit#gid=<gid>`
-- `https://docs.google.com/spreadsheets/d/<spreadsheet-id>/edit`
+- verify that the file extension is `.xlsx`
+- fail clearly when the file does not exist or cannot be opened
+- derive the output base name from the local file name
 
 ### 5.3 One-Sheet Processing Rule
 One execution processes one sheet only.
 
-If the input URL includes `gid`, that sheet is processed.
+If `--sheet-name` is provided, that sheet is processed.
 
-If the input URL does not include `gid`, the default first sheet is processed.
+If `--sheet-name` is not provided, the default first sheet is processed.
 
-## 6. Google Spreadsheet Fetch Design
+## 6. Local `.xlsx` Read Design
 
-### 6.1 Fetch Strategy
-The MVP uses Google Sheets export endpoints instead of authenticated Google APIs.
+### 6.1 Read Strategy
+The MVP reads local `.xlsx` workbooks through an `.xlsx` parsing library.
 
 Recommended approach:
 
-1. Parse spreadsheet ID from the input URL
-2. Parse `gid` if present
-3. Build a CSV export URL
-4. Download CSV text over HTTPS
-5. Parse CSV rows into records
+1. Open the workbook from the input file path
+2. Select the worksheet by `--sheet-name` or first-sheet fallback
+3. Read worksheet rows into records keyed by header cells
+4. Map rows into internal records
+5. Validate and convert rows
 
-Expected export pattern:
+Recommended read pattern:
 
 ```text
-https://docs.google.com/spreadsheets/d/<spreadsheet-id>/export?format=csv&gid=<gid>
+Workbook -> selected worksheet -> row objects keyed by header cells
 ```
 
-If `gid` is not available, the implementation may use the default sheet export behavior.
+### 6.2 Reason for Local Workbook Read
+- Matches the changed input requirement directly
+- No network or authentication is needed for MVP
+- Fits internal workflows built around downloaded files
+- Keeps output naming aligned with local file names
 
-### 6.2 Reason for CSV Fetch
-- No OAuth setup is required
-- Works with the decided public-link access model
-- Easier to parse in the MVP than Sheets API JSON responses
-- Matches the fixed-template requirement well
-
-### 6.3 Spreadsheet Name Resolution
-The output filename should use the spreadsheet name.
-
-Recommended resolution order:
-
-1. Resolve spreadsheet title from the spreadsheet HTML page or metadata endpoint if available without authentication
-2. If not available, fall back to spreadsheet ID
-3. Sanitize the resolved name for filesystem-safe output
-
-This fallback is an implementation safeguard; product behavior still targets spreadsheet-name-based output.
+### 6.3 Workbook Name Resolution
+The output filename should use the local file name without its extension.
 
 ## 7. Spreadsheet Template Design
 
@@ -131,7 +122,6 @@ The source sheet must contain the following columns:
 
 - `category`
 - `subcategory`
-- `question_name`
 - `question_text`
 - `choice_1`
 - `choice_2`
@@ -150,7 +140,6 @@ The source sheet must contain the following columns:
 The following fields are required per row:
 
 - `category`
-- `question_name`
 - `question_text`
 - `choice_1`
 - `choice_2`
@@ -162,10 +151,12 @@ The following fields are required per row:
 - `subcategory`
 - `explanation`
 
+In-cell line breaks in `explanation` are preserved as `<br />` in output.
+
 ## 8. Internal Data Model
 
 ### 8.1 Raw Row Model
-The CSV parser outputs a raw row shape close to the input headers.
+The worksheet reader outputs a raw row shape close to the input headers.
 
 Example:
 
@@ -199,6 +190,8 @@ type QuestionRow = {
   explanation?: string;
 };
 ```
+
+`questionName` is auto-generated from the row number when `question_name` is not provided.
 
 ### 8.3 Warning Model
 
@@ -293,16 +286,21 @@ Each valid row becomes one `multichoice` question.
 
 Mapping:
 
-- `question_name` -> question name
+- auto-generated row-based name -> question name
 - `question_text` -> question text
 - `choice_1..choice_4` -> answer nodes
 - `correct_choice` -> one answer with `100%`
 - remaining answers -> `0%`
 - `explanation` -> general feedback or equivalent field
+- line breaks in `explanation` -> `<br />`
 - default mark -> `1.0`
 
 ### 11.4 Text Format
 All textual fields are exported as plain text.
+
+Exception:
+
+- `generalfeedback` generated from `explanation` is emitted as HTML so `<br />` can represent in-cell line breaks
 
 XML escaping must be applied for characters such as:
 
@@ -396,10 +394,10 @@ Recommended treatment:
 
 ### 14.2 Recommended Optional Arguments
 
-- `--sheet-gid <gid>`
+- `--sheet-name <worksheet-name>`
 - `--log-level <info|warn|debug>`
 
-`--sheet-gid` allows manual override when the input URL does not include `gid`.
+`--sheet-name` allows explicit worksheet selection when the workbook contains multiple sheets.
 
 ### 14.3 Exit Codes
 Recommended behavior:
@@ -417,12 +415,10 @@ src/
     parseArgs.ts
   input/
     detectInputType.ts
-    googleSheets/
-      parseGoogleSheetsUrl.ts
-      fetchSheetCsv.ts
-      resolveSpreadsheetName.ts
+    localXlsx/
+      readWorkbook.ts
+      readWorksheetRows.ts
   parse/
-    parseCsv.ts
     mapRows.ts
   validate/
     validateRow.ts
@@ -459,9 +455,9 @@ src/
 These produce warnings and do not stop the whole run.
 
 ### 16.2 Fatal Errors
-- invalid input URL format
-- spreadsheet download failure
-- CSV parse failure that prevents sheet interpretation
+- invalid input file path
+- workbook open failure
+- worksheet parse failure that prevents sheet interpretation
 - output write failure
 
 These stop execution and return a non-zero exit code.
@@ -469,7 +465,7 @@ These stop execution and return a non-zero exit code.
 ## 17. Testing Design
 
 ### 17.1 Unit Test Targets
-- Google Sheets URL parsing
+- local `.xlsx` path handling
 - category path construction
 - `correct_choice` mapping
 - required field validation
@@ -477,7 +473,7 @@ These stop execution and return a non-zero exit code.
 - output filename generation
 
 ### 17.2 Integration Test Targets
-- successful conversion from sample CSV-equivalent sheet data
+- successful conversion from sample `.xlsx`-equivalent worksheet data
 - warning output when rows are invalid
 - XML structure snapshot testing
 
@@ -491,8 +487,8 @@ Use small deterministic fixtures that represent:
 
 ## 18. Future Extension Design Notes
 
-### 18.1 Excel Support
-Add an input adapter for local `.xlsx` files without changing validation or XML generation layers.
+### 18.1 Google Spreadsheet Support
+Add a separate Google Sheets input adapter without changing validation or XML generation layers.
 
 ### 18.2 Docker Support
 Wrap the CLI runtime in Docker after the local CLI behavior is stable.
@@ -504,7 +500,6 @@ Add a separate post-processing or transport layer rather than coupling upload lo
 
 The following items remain intentionally open until implementation detail is chosen:
 
-- exact package selection for CSV parsing and XML generation
-- exact strategy for resolving spreadsheet title without authentication
+- exact package selection for XML generation beyond the current `.xlsx` parser choice
 - whether to auto-create output directories
 - exact XML node set for explanation and feedback fields based on Moodle import verification
